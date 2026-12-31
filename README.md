@@ -12,13 +12,17 @@ nodulus --help
 
 For project setup and usage, see the [Nodulus user guide](docs/user-guide.md).
 
-### Rerun from a step (source checkout)
+### Preflight and rerun (source checkout)
 
 ```sh
-node dist/bin.js rerun <run-id> --from <node-id> --confirm --json
+node dist/bin.js preflight --workflow example --json
+node dist/bin.js preflight --workflow example --live --json
+node dist/bin.js rerun <run-id> --from <node-id> [--model <model-id>] --confirm --json
 ```
 
-Build the checkout first with `npm run build`. For `A → B → C`, rerunning from `B` creates a new run, reuses A’s verified saved output, executes B again, and then executes C with the new B output. The original run is unchanged. `--confirm` acknowledges that provider actions or validators can repeat side effects. This first version accepts successful, original schema-1 sequential runs without feedback routing or prior clarification. Reused steps cannot have needed response-only repair. If the new run requests clarification, resume its new run ID.
+Build first with `npm run build`. Offline preflight checks definitions and workflow wiring only; it invokes no workflow steps and creates no run. Live preflight currently probes only supported project-configured Ollama routes and can consume time or incur endpoint costs. It does not launch OpenCode, inspect OpenCode's merged/global configuration or verify other providers; unsupported routes are unverified and make the command nonzero. A ready probe is not a guarantee that the workflow will succeed. See the [user guide](docs/user-guide.md) for the configuration shape and limits.
+
+Rerun forks a verified, settled schema-1 sequential run: `A → B → C`, rerunning from `B` creates a new run, reuses A’s verified output, reruns B, then runs C with B’s new output. The source is unchanged; `--model` overrides only the selected node. `--confirm` acknowledges possible repeated side effects. Supported sources include success, error, node pauses and verified rerun lineage (within the existing verification limit); active runs, caller-input pauses, feedback-routed runs and runs with previously submitted clarification answers are not supported. Reused prefix outputs cannot have required response-only repair. If the child run pauses for input, resume the new run ID. Full constraints are in the [user guide](docs/user-guide.md).
 
 Status: folders 00 through 08 are implemented and independently reviewed: initialization, request capture, validated node outcomes, sequential workflows, persisted pause/resume, bounded repair/crash detection, Codex/Cursor adapters, and local package installation/upgrades. Hosted Windows, macOS and Linux checks exercise the scenario and package install/upgrade suites. The public package identity is `@rogeriohsjr/nodulus`; release and registry validation status is recorded in folder 09. The generated project has no configured provider. Adapter tests use real local fixture executables; Codex, OpenCode/Ollama, and Cursor have separate Windows live proof, while macOS/Linux live-provider compatibility remains pending.
 

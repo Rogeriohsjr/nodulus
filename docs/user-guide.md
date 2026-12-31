@@ -45,6 +45,37 @@ The Cursor adapter uses `agent -p --output-format stream-json` and the project w
 
 Use `nodulus doctor --json` to inspect settings and executable availability. The doctor check does not sign in or run a model.
 
+## Preflight a workflow
+
+Check a workflow before deciding to run it:
+
+```sh
+nodulus preflight --workflow example --json
+nodulus preflight --workflow example --live --json
+```
+
+Offline preflight loads and structurally inspects the workflow and its definitions. It executes no workflow nodes, providers, or executable validators and creates no run. As with `inspect workflow`, use it to catch invalid/missing wiring and configuration, not to establish that a provider is reachable.
+
+`--live` adds bounded model probes, grouped by effective target. Today the only supported probe is a tool-free request to an unauthenticated, OpenAI-compatible Ollama endpoint declared in the project's explicit `opencode.json`. Nodulus does **not** launch OpenCode or verify its merged configuration, global configuration, auth state, or any other provider. Environment overrides, `opencode.jsonc`, plugins, provider options beyond the supported shape, and non-Ollama profiles make the target unsupported/unverified. Failed or unverified groups make preflight exit nonzero; inspect each group's model, affected `nodeIds`, profiles, status and diagnostic. The probe uses a fixed short prompt, may consume time or incur endpoint cost, and a ready response only establishes that this probe was answered—not that your actual workflow or task will succeed. Running the probe is at your discretion.
+
+The supported configuration is deliberately narrow. Declare the provider/model identifier in the project's `opencode.json` like this (example values):
+
+```json
+{
+  "provider": {
+    "ollama": {
+      "npm": "@ai-sdk/openai-compatible",
+      "options": { "baseURL": "http://localhost:11434/v1" },
+      "models": {
+        "qwen3.5:9b": { "name": "qwen3.5:9b" }
+      }
+    }
+  }
+}
+```
+
+Use an exact model declaration with a simple name and no extra model properties. The OpenCode profile's complete model ID must match the declared key, for example `ollama/qwen3.5:9b`. If a probe fails, check the endpoint's model listing as a troubleshooting step. If the endpoint returns a tag such as `qwen3.5:9b:latest`, include `:latest` explicitly in both the profile's model ID and the `models` key. The route is used only when the endpoint is a plain HTTP(S) `/v1` base URL without embedded credentials, query or fragment and no detected unsupported OpenCode/Ollama environment override is set. This check does not validate OpenCode's full permission/provider configuration.
+
 ## Run a workflow
 
 ```sh
@@ -54,6 +85,17 @@ nodulus run --workflow example --request-stdin --json
 ```
 
 Machine output is one JSON envelope on stdout. Exit 0 means `success`, exit 2 means `needs_input`, and exit 1 means `error`. A successful result contains validated artifacts with their declared names and contracts. The runtime validates output schemas even when the provider supports structured output.
+
+## Rerun from a saved node
+
+```sh
+nodulus rerun <run-id> --from <node-id> --confirm --json
+nodulus rerun <run-id> --from <node-id> --model <model-id> --confirm --json
+```
+
+Rerun forks stable saved evidence into a new run, leaving the source untouched. For `A → B → C`, rerunning from B reuses A's verified accepted output, executes B again, then executes C with the new B output. You may choose a previously successful node or the first unaccepted node, including a node that failed or paused. All preceding nodes must have been accepted. A selected `--model` applies only to that node; later nodes retain their captured configuration. `--confirm` is required because providers, validators, or workflow actions may repeat side effects. The suffix restarts, so do not assume replayed actions are idempotent.
+
+The source must be settled and verifiable: schema-version-1 sequential execution on the current engine, with status `success`, `error`, or an unanswered node pause. Active runs are not continued by rerun. Caller-input pauses need `resume` with answers instead. Feedback-routed runs and sources with previously submitted clarification answers are unsupported. Existing rerun lineage can be followed only within the verification-depth limit (32 runs including the source); malformed or inconsistent evidence is rejected. Rerun will not skip an unaccepted prerequisite, repair an unsafe artifact-path prefix, or reuse a prefix output that needed response-only repair. If the new child pauses for clarification, continue with that new run ID; a later clarification child gets its own new ID as well.
 
 ## Route bounded feedback
 

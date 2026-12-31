@@ -43,6 +43,8 @@ nodulus inspect export <run-id> --project <path> --json
 nodulus inspect replay <run-id> --project <path> --json
 nodulus status <run-id> --json
 nodulus resume <run-id> --request-id <id> --answers-file answers.json --json
+nodulus preflight --workflow example [--live] --json
+nodulus rerun <run-id> --from <node-id> [--model <model-id>] --confirm --json
 ```
 
 Workflows may also declare named caller inputs as `inputs: {goal: {contract: "goal.v1"}}`. Supply these separately through the application `callerInputs` object or CLI `--inputs-file values.json`. Missing/invalid declared caller data produces a persisted clarification before any node invocation; request text remains a separate required source.
@@ -56,6 +58,12 @@ Exactly one request source. CLI file arguments resolve against caller cwd; manif
 `inspect run` reads saved checkpoints, events, call evidence, artifacts, and validation records. Contradictory or mispointed validation evidence is diagnosed and not treated as accepted. Damaged checkpoints return an unavailable status with diagnostics. `inspect export` emits a deterministic versioned redacted envelope without changing the run; contract schemas and provider-profile metadata are summarized to avoid copying private schema literals or arbitrary profile strings. `inspect replay` revalidates persisted candidates with captured Ajv schemas and reports current-schema/engine drift; it never invokes providers or executable validators. Graph replay separately projects verified acceptance, proven non-acceptance or unverified evidence. It binds the captured context and complete event sequence, compares exact accepted candidate data, and keeps node-local evidence failures local; schema validity alone cannot grant acceptance.
 
 Machine mode returns immediately on clarification. One JSON object on stdout; diagnostics on stderr. Exit 0 = success, 2 = needs_input, 1 = error, including usage/configuration failures. Normalize parser errors when `--json` is present.
+
+### Preflight and rerun contracts
+
+`preflight --workflow <id> [--live] --json` calls the same workflow inspection/definition loading path as structural inspection. Offline mode is read-only: no provider, node, validator, or run creation. Live mode groups nodes by supported effective target and currently probes only the project's explicit plain `opencode.json` Ollama declaration. It sends a fixed `Reply with OK.` user message with `stream:false` and `max_tokens:16` to the configured unauthenticated OpenAI-compatible `/v1/chat/completions` endpoint; no OpenCode process is launched. A supported response must be HTTP success with matching model, assistant role, nonempty string content, and no tool/function call. Probe groups have a shared 15-second overall budget and at most 5 seconds per request. Unsupported profiles/routes are `unverified`; any failed/unverified group makes the CLI exit nonzero. This probe is not execution or a workflow-success guarantee.
+
+`rerun <run-id> --from <node-id> [--model <model-id>] --confirm --json` requires settled, current-engine schema-1 sequential evidence. It verifies success, error, or unanswered node-pause snapshots, accepted ordered prefix outputs and any parent rerun lineage before creating a child run. Child capture records source run, selected node, reused prefix nodes and prefix artifact digests. The ordinary executor starts at the selected node with the verified prefix and captured request/caller inputs; an optional model override changes only the selected node's captured profile. It does not continue active runs or accept caller-input pauses, feedback routing, sources with `run.resumed` events, skipped failed prerequisites, or prefix outputs needing response-only repair. Lineage verification is bounded to 32 runs including the source. The child's suffix may repeat side effects, hence explicit confirmation; source evidence is not modified. See the user guide for operator commands and caveats.
 
 CLI envelope: `{schemaVersion:1,status,runId:string|null,result}`. Errors before run creation have null runId. Runtime assigns trusted identity and source metadata; do not trust model-supplied identity.
 
