@@ -43,6 +43,8 @@ The `example.v1` contract requires an object with a non-empty `message` string. 
 
 The Cursor adapter uses `agent -p --output-format stream-json` and the project workspace. It selects text from the last complete assistant message and requires a successful terminal result and process exit. Cursor's aggregate result text is not treated as the Nodulus outcome.
 
+Set `providerProfiles.<name>.timeoutMs` in `.nodulus/settings.json` to configure provider-operation timeouts in milliseconds. The default is 600000 ms (10 minutes); for example, `"timeoutMs": 1200000` sets 20 minutes. Finite values are floored at 1 ms and capped at Node's maximum timer delay; omitted or non-finite values use the default. This is not a whole-workflow budget. Sequential workflows apply the timeout separately to each provider subprocess inference or supported response-only repair; readiness probes retain their own safeguards. DAGs apply separate guards to availability, invocation and response-only repair operations. OpenCode's sequential `--version` probe keeps its separate 10-minute budget.
+
 Use `nodulus doctor --json` to inspect settings and executable availability. The doctor check does not sign in or run a model.
 
 ## Run a workflow

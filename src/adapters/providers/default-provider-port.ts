@@ -8,6 +8,7 @@ import { graphProfileTimeoutError, graphStopError } from "../../core/ports/graph
 import { runProcess } from "./process-runner.js";
 import { runCapturedProcess } from "./captured-process.js";
 import { randomUUID } from "node:crypto";
+import { resolveProviderTimeoutMs } from "../../core/shared/provider-timeout.js";
 
 type Capture = typeof runCapturedProcess;
 
@@ -84,7 +85,7 @@ export function createDefaultProviderPort(projectRoot: string): ProviderPort {
         assertInvocationActive(invocation);
         if (profile.enabled !== true) throw new NodulusError("PROVIDER_DISABLED", `Captured ${kind} provider profile is disabled.`);
         const executable = typeof profile.executable === "string" ? profile.executable : "";
-        const timeout = boundedTimeout(profile.timeoutMs);
+        const timeout = resolveProviderTimeoutMs(profile.timeoutMs);
         const readinessTimeout = kind === "opencode" ? invocationTimeout : timeout;
         const version = await checkVersion(kind, executable, projectRoot, readinessTimeout, invocation.signal);
         assertInvocationActive(invocation);
@@ -131,7 +132,7 @@ export function createDefaultProviderPort(projectRoot: string): ProviderPort {
         throw new NodulusError("RESPONSE_REPAIR_UNAVAILABLE", "Safe response-only repair is unavailable for this provider; the full provider action will not be replayed.");
       }
       const executable = typeof invocation.providerProfile.executable === "string" ? invocation.providerProfile.executable : "";
-      const timeout = boundedTimeout(invocation.providerProfile.timeoutMs);
+      const timeout = resolveProviderTimeoutMs(invocation.providerProfile.timeoutMs);
       try {
         const version = versions.get(repairSessionKey(invocation)) ?? null;
         const response = await repairOpenCodeResponse(executable, projectRoot, invocation, previousRawResponse, validationErrors, timeout, openCodeRepairSessions, version, captureWithVersion(version));
@@ -166,7 +167,7 @@ export function createDefaultProviderPort(projectRoot: string): ProviderPort {
         const profileTimeout = graphProfileTimeoutError(options?.signal);
         if (profileTimeout) throw profileTimeout;
         if (!isProviderActive(options?.signal, options?.deadlineAtMs)) return false;
-        const timeout = boundedTimeout(profile.timeoutMs);
+        const timeout = resolveProviderTimeoutMs(profile.timeoutMs);
         const readinessTimeout = kind === "opencode" ? invocationTimeout : timeout;
         const version = await checkVersion(kind, profile.executable, projectRoot, readinessTimeout, options?.signal);
         if (!isProviderActive(options?.signal, options?.deadlineAtMs)) return false;
@@ -600,9 +601,6 @@ function repairSessionKey(invocation: ProviderInvocation): string {
   return `${invocation.runId}\u0000${invocation.nodeId}\u0000${invocation.attempt}`;
 }
 
-function boundedTimeout(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) ? Math.max(1, Math.min(value, invocationTimeout)) : invocationTimeout;
-}
 function detail(value: string): string { return value.trim() ? `: ${value.trim().slice(0, 4000)}` : ""; }
 function messageOf(error: unknown): string { return error instanceof Error ? error.message : String(error); }
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }

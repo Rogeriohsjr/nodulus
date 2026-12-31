@@ -10,7 +10,7 @@ nodulus --version
 nodulus --help
 ```
 
-For project setup and usage, see the [Nodulus user guide](docs/user-guide.md).
+For project setup, usage, and configuration (including provider timeouts), see the [Nodulus user guide](docs/user-guide.md).
 
 ### Rerun from a step (source checkout)
 
