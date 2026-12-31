@@ -1,0 +1,13 @@
+{
+  "stage": "run",
+  "cliExitCode": 1,
+  "envelopeStatus": "error",
+  "errorCode": "PROVIDER_VERSION_UNRECOGNIZED",
+  "runIdPresent": true,
+  "callLaunched": false,
+  "requestAvailable": false,
+  "transportAvailable": false,
+  "transportExitCode": null,
+  "timedOut": false,
+  "outputLimitExceeded": false
+}

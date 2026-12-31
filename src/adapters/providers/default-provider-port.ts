@@ -90,13 +90,13 @@ export function createDefaultProviderPort(projectRoot: string): ProviderPort {
         assertInvocationActive(invocation);
         versions.set(repairSessionKey(invocation), version);
         const capture = captureWithVersion(version);
-        await checkReadiness(kind, executable, profile, projectRoot, readinessTimeout, invocation.signal);
+        await checkReadiness(kind, executable, profile, projectRoot, version, readinessTimeout, invocation.signal);
         assertInvocationActive(invocation);
         let response: string;
         if (kind === "claude") response = await invokeClaude(executable, projectRoot, invocation, timeout, capture);
         else if (kind === "codex") response = await invokeCodex(executable, projectRoot, invocation, timeout, capture);
         else if (kind === "cursor") response = await invokeCursor(executable, projectRoot, invocation, timeout, capture);
-        else response = await invokeOpenCode(executable, projectRoot, invocation, timeout, openCodeRepairSessions, capture);
+        else response = await invokeOpenCode(executable, projectRoot, invocation, timeout, openCodeRepairSessions, version, capture);
         assertInvocationActive(invocation);
         return response;
       } catch (error) {
@@ -133,7 +133,8 @@ export function createDefaultProviderPort(projectRoot: string): ProviderPort {
       const executable = typeof invocation.providerProfile.executable === "string" ? invocation.providerProfile.executable : "";
       const timeout = boundedTimeout(invocation.providerProfile.timeoutMs);
       try {
-        const response = await repairOpenCodeResponse(executable, projectRoot, invocation, previousRawResponse, validationErrors, timeout, openCodeRepairSessions, captureWithVersion(versions.get(repairSessionKey(invocation)) ?? null));
+        const version = versions.get(repairSessionKey(invocation)) ?? null;
+        const response = await repairOpenCodeResponse(executable, projectRoot, invocation, previousRawResponse, validationErrors, timeout, openCodeRepairSessions, version, captureWithVersion(version));
         assertInvocationActive(invocation);
         return response;
       } catch (error) {
@@ -167,9 +168,9 @@ export function createDefaultProviderPort(projectRoot: string): ProviderPort {
         if (!isProviderActive(options?.signal, options?.deadlineAtMs)) return false;
         const timeout = boundedTimeout(profile.timeoutMs);
         const readinessTimeout = kind === "opencode" ? invocationTimeout : timeout;
-        await checkVersion(kind, profile.executable, projectRoot, readinessTimeout, options?.signal);
+        const version = await checkVersion(kind, profile.executable, projectRoot, readinessTimeout, options?.signal);
         if (!isProviderActive(options?.signal, options?.deadlineAtMs)) return false;
-        await checkReadiness(kind, profile.executable, profile, projectRoot, readinessTimeout, options?.signal);
+        await checkReadiness(kind, profile.executable, profile, projectRoot, version, readinessTimeout, options?.signal);
         return isProviderActive(options?.signal, options?.deadlineAtMs);
       } catch (error) {
         if (options?.executionMode === "graph" && hasEarlierPhysicalFailure(error)) throw error;
@@ -219,18 +220,18 @@ async function checkVersion(kind: Kind, executable: string, cwd: string, timeout
   try { result = await runProcess(executable, ["--version"], { cwd, timeoutMs, ...(signal ? { signal } : {}) }); }
   catch (error) { throw new NodulusError("PROVIDER_EXECUTABLE_UNAVAILABLE", `${kind} executable could not be started: ${messageOf(error)}`); }
   if (result.timedOut || result.cancelled || result.outputLimitExceeded || result.exitCode !== 0) throw withPhysicalFailure(new NodulusError("PROVIDER_VERSION_UNAVAILABLE", `${kind} version probe failed${detail(result.stderr)}.`), result);
-  const match = `${result.stdout}\n${result.stderr}`.match(/(?:^|\s)(\d+)\.(\d+)\.(\d+)(?:[-+][\w.-]+)?/);
+  const match = `${result.stdout}\n${result.stderr}`.match(kind === "opencode" ? /(?:^|\s)v?(\d+)\.(\d+)\.(\d+)(?:[-+][\w.-]+)?/ : /(?:^|\s)(\d+)\.(\d+)\.(\d+)(?:[-+][\w.-]+)?/);
   if (!match) throw new NodulusError("PROVIDER_VERSION_UNRECOGNIZED", `${kind} version is unavailable or unrecognized; install a documented compatible CLI version.`);
   if (kind === "codex" && compareVersion(match.slice(1).map(Number), [0, 144, 4]) < 0) {
     throw new NodulusError("PROVIDER_VERSION_UNSUPPORTED", `Codex CLI version ${match[0].trim()} is unsupported; the verified minimum is 0.144.4.`);
   }
-  if (kind === "opencode" && compareVersion(match.slice(1).map(Number), [1, 18, 32]) < 0) {
-    throw new NodulusError("PROVIDER_VERSION_UNSUPPORTED", `OpenCode CLI version ${match[0].trim()} is unsupported; the verified minimum is 1.18.32.`);
+  if (kind === "opencode" && (compareVersion(match.slice(1).map(Number), [1, 18, 32]) < 0 || Number(match[1]) > 2)) {
+    throw new NodulusError("PROVIDER_VERSION_UNSUPPORTED", `OpenCode CLI version ${match[0].trim()} is unsupported; supported CLI versions are OpenCode 1 (1.18.32 or newer) and OpenCode 2.`);
   }
   if (kind === "claude" && compareVersion(match.slice(1).map(Number), [2, 1, 294]) < 0) {
     throw new NodulusError("PROVIDER_VERSION_UNSUPPORTED", `Claude Code version ${match[0].trim()} is unsupported; the verified minimum is 2.1.294.`);
   }
-  return match[0].trim();
+  return kind === "opencode" ? match[0].trim().replace(/^v/, "") : match[0].trim();
 }
 
 function compareVersion(actual: number[], required: number[]): number {
@@ -238,8 +239,8 @@ function compareVersion(actual: number[], required: number[]): number {
   return 0;
 }
 
-async function checkReadiness(kind: Kind, executable: string, profile: Record<string, unknown>, cwd: string, timeoutMs: number, signal?: AbortSignal): Promise<void> {
-  if (kind === "opencode") return checkOpenCodeModel(executable, profile, cwd, timeoutMs, signal);
+async function checkReadiness(kind: Kind, executable: string, profile: Record<string, unknown>, cwd: string, version: string, timeoutMs: number, signal?: AbortSignal): Promise<void> {
+  if (kind === "opencode") return checkOpenCodeModel(executable, profile, cwd, version, timeoutMs, signal);
   if (kind === "claude") return checkClaudeReadiness(executable, cwd, timeoutMs, signal);
   const args = kind === "codex" ? ["login", "status"] : ["status", "--format", "json"];
   let result;
@@ -277,12 +278,13 @@ async function checkClaudeReadiness(executable: string, cwd: string, timeoutMs: 
   if (!status.loggedIn) throw new NodulusError("PROVIDER_AUTH_REQUIRED", "claude authentication is required. Sign in using the provider's documented CLI command.");
 }
 
-async function checkOpenCodeModel(executable: string, profile: Record<string, unknown>, cwd: string, timeoutMs: number, signal?: AbortSignal): Promise<void> {
+async function checkOpenCodeModel(executable: string, profile: Record<string, unknown>, cwd: string, version: string, timeoutMs: number, signal?: AbortSignal): Promise<void> {
   if (typeof profile.model !== "string" || profile.model.trim() === "") {
     throw new NodulusError("CONFIGURATION_INVALID", "OpenCode provider profiles require a non-empty model.");
   }
+  if (!profile.model.startsWith("ollama/")) throw new NodulusError("PROVIDER_MODEL_UNAVAILABLE", "The OpenCode adapter supports only Ollama model IDs.");
   let result;
-  try { result = await runProcess(executable, ["models", "ollama"], { cwd, timeoutMs: Math.min(timeoutMs, 30_000), ...(signal ? { signal } : {}) }); }
+  try { result = await runProcess(executable, isOpenCodeV2(version) ? ["--standalone", "models"] : ["models", "ollama"], { cwd, timeoutMs: Math.min(timeoutMs, 30_000), ...(signal ? { signal } : {}) }); }
   catch (error) { throw new NodulusError("PROVIDER_MODEL_UNAVAILABLE", `OpenCode model discovery could not be started: ${messageOf(error)}`); }
   if (result.timedOut || result.cancelled || result.outputLimitExceeded || result.exitCode !== 0) {
     throw withPhysicalFailure(new NodulusError("PROVIDER_MODEL_UNAVAILABLE", `OpenCode model discovery failed${detail(result.stderr)}.`), result);
@@ -458,13 +460,13 @@ function parseCursorStreamOutcome(stdout: string, stderr: string): string {
   return finalAssistantText;
 }
 
-async function invokeOpenCode(executable: string, cwd: string, invocation: ProviderInvocation, timeoutMs: number, repairSessions: Map<string, { sessionID: string; count: number }>, capture: Capture): Promise<string> {
+async function invokeOpenCode(executable: string, cwd: string, invocation: ProviderInvocation, timeoutMs: number, repairSessions: Map<string, { sessionID: string; count: number }>, version: string, capture: Capture): Promise<string> {
   const directory = await attemptDirectory(cwd, invocation);
   const model = invocation.providerProfile.model;
   if (typeof model !== "string" || model.trim() === "") {
     throw new NodulusError("CONFIGURATION_INVALID", "Captured OpenCode provider profile requires a non-empty model.");
   }
-  const args = ["run", "--format", "json", "--thinking", "--model", model, "--agent", "build", "--dir", cwd];
+  const args = openCodeRunArgs(version, cwd, model, "build");
   const transportPrompt = `${invocation.prompt}\n\n${openCodeTransportSuffix}`;
   const result = await capture(executable, args, { cwd, stdin: transportPrompt, timeoutMs, ...(invocation.signal ? { signal: invocation.signal } : {}) }, invocation);
   await saveTransport(directory, "opencode", result, invocation);
@@ -485,6 +487,7 @@ async function repairOpenCodeResponse(
   validationErrors: string[],
   timeoutMs: number,
   repairSessions: Map<string, { sessionID: string; count: number }>,
+  version: string | null,
   capture: Capture,
 ): Promise<string> {
   const model = invocation.providerProfile.model;
@@ -499,7 +502,7 @@ async function repairOpenCodeResponse(
   const initialDirectory = await attemptDirectory(cwd, invocation);
   const directory = path.join(initialDirectory, `repair-${String(session.count).padStart(3, "0")}`);
   await publish(invocation, () => mkdir(directory, { recursive: true }));
-  const args = ["run", "--format", "json", "--thinking", "--model", model, "--agent", "nodulus-response", "--session", session.sessionID, "--dir", cwd];
+  const args = openCodeRunArgs(version, cwd, model, "nodulus-response", session.sessionID);
   const prompt = `Your previous final Nodulus response was rejected with INVALID_NODE_RESPONSE. Return only a corrected complete Nodulus system outcome JSON object. Do not run tools or perform actions. Do not write the outcome to a file. Preserve the node-supplied artifact name, contract, and data. A structurally complete success response has this exact shape: {"status":"success","artifacts":[{"name":"node-supplied name","contract":"node-supplied contract","data":{}}]}. Check that both the data object and its containing artifact object close before the artifacts array.\n\nPrevious response:\n${previousRawResponse}\n\nValidation errors:\n${validationErrors.join("\n")}`;
   let result;
   try { result = await capture(executable, args, { cwd, stdin: prompt, timeoutMs, ...(invocation.signal ? { signal: invocation.signal } : {}) }, invocation, "repair_response"); }
@@ -519,6 +522,22 @@ async function repairOpenCodeResponse(
     if (error instanceof NodulusError) throw new NodulusError("RESPONSE_REPAIR_FAILED", `OpenCode response-only repair failed: ${error.message}`);
     throw error;
   }
+}
+
+function isOpenCodeV2(version: string | null): boolean {
+  return version?.startsWith("2.") === true;
+}
+
+function openCodeRunArgs(version: string | null, cwd: string, model: string, agent: "build" | "nodulus-response", sessionID?: string): string[] {
+  // V2 selects the project by process cwd. Standalone uses an owned server
+  // instead of a shared background service that could outlive cancellation.
+  const v2 = isOpenCodeV2(version);
+  return [
+    ...(v2 ? ["--standalone"] : []),
+    "run", "--format", "json", "--thinking", "--model", model, "--agent", agent,
+    ...(sessionID === undefined ? [] : ["--session", sessionID]),
+    ...(v2 ? [] : ["--dir", cwd]),
+  ];
 }
 
 function parseOpenCodeResponse(stdout: string): { response: string; sessionID: string | undefined } {

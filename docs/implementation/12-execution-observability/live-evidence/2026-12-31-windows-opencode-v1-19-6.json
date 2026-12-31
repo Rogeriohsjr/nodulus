@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "packageVersion": "1.0.0",
+  "archiveSha256": "5bb7d363dc5f2d6aff68884a27f49b1e90b203a254f2fb086888db1a41add70b",
+  "runId": "b24cfb7a-e192-45db-b190-358af2e88a06",
+  "callId": "9abee23d-be79-4ca7-aea3-d75aa6b6907c",
+  "provider": "opencode",
+  "model": "ollama/qwen-nodulus-coder:latest",
+  "reportedModel": null,
+  "endpointOrigin": "http://127.0.0.1:11434",
+  "cliVersion": "1.19.6",
+  "coverage": "complete",
+  "reported": {
+    "inputTokens": 1066,
+    "outputTokens": 57,
+    "cacheReadTokens": 113,
+    "cacheWriteTokens": 0,
+    "reasoningTokens": 0,
+    "costUsd": 0
+  },
+  "normalized": {
+    "inputTokens": null,
+    "outputTokens": null
+  },
+  "os": {
+    "platform": "win32",
+    "arch": "x64",
+    "release": "10.0.26300"
+  },
+  "nodeVersion": "v24.15.0",
+  "refs": {
+    "request": "calls/9abee23d-be79-4ca7-aea3-d75aa6b6907c/request.json",
+    "stdin": "calls/9abee23d-be79-4ca7-aea3-d75aa6b6907c/stdin.txt",
+    "transport": "calls/9abee23d-be79-4ca7-aea3-d75aa6b6907c/transport.json",
+    "telemetry": "calls/9abee23d-be79-4ca7-aea3-d75aa6b6907c/telemetry.json",
+    "prompt": "nodes/example/attempt-001/prompt.md",
+    "response": "nodes/example/attempt-001/response.raw.txt",
+    "validation": "nodes/example/attempt-001/validation.json",
+    "result": "nodes/example/attempt-001/result.json"
+  }
+}
