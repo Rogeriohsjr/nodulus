@@ -10,6 +10,7 @@ import { createPricingSnapshot } from "./pricing-snapshot.js";
 import type { PricingSnapshot } from "./cost-estimate.js";
 import { feedbackRoutingSchema, validateFeedbackRouting, validateFeedbackRuntimeInputs, type FeedbackRoutingDefinition } from "./feedback-definition.js";
 import { validateGraphDefinition, validateGraphOutputs } from "./workflow-graph.js";
+import { compileWorkflowComposition, type CompositionManifest } from "./workflow-composition.js";
 
 export type RequestSource =
   | { kind: "inline"; text: string }
@@ -116,6 +117,12 @@ export async function createIntake(request: IntakeRequest, storage: IntakeStorag
   if (isRecord(workflowValue) && workflowValue.schemaVersion === 2) {
     return createGraphIntake(request, projectRoot, text, settings, pricingSnapshot, workflowValue, storage);
   }
+  if (isRecord(workflowValue) && workflowValue.schemaVersion === 3) {
+    const composition = await compileWorkflowComposition(workflowValue, request.workflow,
+      (id) => readJson(storage, path.join(projectRoot, ".nodulus", "workflows", `${id}.json`), `Workflow '${id}'`),
+      (id) => readNode(projectRoot, id, storage));
+    return createGraphIntake(request, projectRoot, text, settings, pricingSnapshot, composition.workflow, storage, composition);
+  }
   const workflow = validateWorkflow(request.workflow, workflowValue);
   const nodes: NodeDefinition[] = [];
   const contracts: Record<string, unknown> = {};
@@ -205,6 +212,7 @@ async function createGraphIntake(
   pricingSnapshot: PricingSnapshot | null,
   value: Record<string, unknown>,
   storage: IntakeStorage,
+  composition?: { nodes: Map<string, NodeDefinition>; groups: Record<string, string[]>; manifest: CompositionManifest },
 ): Promise<IntakeResult> {
   const { workflow, ancestors } = validateGraphDefinition(value, request.workflow);
   const contracts: Record<string, unknown> = { "request.v1": requestContractSchema };
@@ -218,10 +226,12 @@ async function createGraphIntake(
   const instructions: Array<{ path: string; content: string }> = [];
   const declaredOutputs: Array<{ nodeId: string; outputs: Array<{ name: string; contract: string }> }> = [];
   const validatorHashes: Record<string, string> = {};
+  const instructionContents = new Map<string, string>();
 
   // Resolve every node and output first so forward-declared ancestors and aliases are valid.
   for (const nodeId of workflow.nodes) {
-    const node = await readNode(projectRoot, nodeId, storage);
+    const node = composition ? composition.nodes.get(nodeId) : await readNode(projectRoot, nodeId, storage);
+    if (!node) configError(`Expanded node '${nodeId}' is missing.`);
     if (node.id !== nodeId) configError(`Node file for '${nodeId}' declares a different ID.`);
     const profile = validateProvider(settings, node.providerProfile, nodeId);
     providerProfiles[node.providerProfile] = safeProfileSnapshot(profile);
@@ -238,8 +248,12 @@ async function createGraphIntake(
     }
     for (const relativeInstructionPath of node.instructions) {
       const absolute = resolveProjectFile(projectRoot, relativeInstructionPath, `Instruction for node '${nodeId}'`);
-      const contents = await readUtf8(storage, absolute, "CONFIGURATION_INVALID", `Could not read instruction '${relativeInstructionPath}'.`);
-      instructions.push({ path: absolute, content: contents });
+      let contents = instructionContents.get(absolute);
+      if (composition === undefined || contents === undefined) {
+        contents = await readUtf8(storage, absolute, "CONFIGURATION_INVALID", `Could not read instruction '${relativeInstructionPath}'.`);
+        instructionContents.set(absolute, contents);
+        instructions.push({ path: absolute, content: contents });
+      }
     }
     nodes.push(node);
     declaredOutputs.push({ nodeId, outputs: node.expectedOutputs.map(({ name, contract }) => ({ name, contract })) });
@@ -273,6 +287,7 @@ async function createGraphIntake(
     contracts,
     providerProfiles,
     validatorHashes,
+    ...(composition === undefined ? {} : { workflowGroups: composition.groups, workflowComposition: composition.manifest }),
   };
   const inputs = { schemaVersion: 2, workflow: workflow.id, request: requestText, callerInputs: request.callerInputs ?? {}, instructions };
   const definitionsText = json(definitions);

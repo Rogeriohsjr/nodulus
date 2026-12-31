@@ -7,6 +7,7 @@ import { NodulusError } from "./shared/nodulus-error.js";
 import { inputMappingError, type OutputDeclaration } from "./workflow-mapping.js";
 import { validateFeedbackRouting, validateFeedbackRuntimeInputs } from "./feedback-definition.js";
 import { validateGraphDefinition, validateGraphOutputs } from "./workflow-graph.js";
+import { compileWorkflowComposition } from "./workflow-composition.js";
 
 export interface WorkflowInspectionFiles {
   readUtf8(absolutePath: string): Promise<string>;
@@ -26,7 +27,15 @@ export async function inspectWorkflowDefinition(
   const workflowPath = path.join(root, ".nodulus", "workflows", `${workflowId}.json`);
   const settingsPath = path.join(root, ".nodulus", "settings.json");
   const settings = parseSettings(await readText(files, settingsPath, "project settings"));
-  const workflow = object(await readJson(files, workflowPath, `Workflow '${workflowId}'`), `Workflow '${workflowId}'`);
+  const authored = object(await readJson(files, workflowPath, `Workflow '${workflowId}'`), `Workflow '${workflowId}'`);
+  const composition = authored.schemaVersion === 3 ? await compileWorkflowComposition(authored, workflowId,
+    (id) => readJson(files, path.join(root, ".nodulus", "workflows", `${id}.json`), `Workflow '${id}'`),
+    async (id) => {
+      const definition = object(await readJson(files, path.join(root, ".nodulus", "nodes", `${id}.json`), `Node '${id}'`), `Node '${id}'`);
+      validateDefinition(nodeDefinitionSchema, definition, `Node '${id}'`);
+      return definition as JsonObject & { id: string; inputs: JsonObject; expectedOutputs: OutputDeclaration["outputs"] };
+    }) : undefined;
+  const workflow = composition?.workflow ?? authored;
   const graph = workflow.schemaVersion === 2 ? validateGraphDefinition(workflow, workflowId) : undefined;
   if (!graph) {
     validateDefinition(workflowDefinitionSchema, workflow, `Workflow '${workflowId}'`);
@@ -55,8 +64,8 @@ export async function inspectWorkflowDefinition(
   const nodes: Array<Record<string, unknown>> = [];
   const priorOutputs: OutputDeclaration[] = [];
   for (const nodeId of workflow.nodes as string[]) {
-    const sourcePath = path.join(root, ".nodulus", "nodes", `${nodeId}.json`);
-    const definition = object(await readJson(files, sourcePath, `Node '${nodeId}'`), `Node '${nodeId}'`);
+    const sourcePath = path.join(root, ".nodulus", "nodes", `${composition?.nodeSources.get(nodeId) ?? nodeId}.json`);
+    const definition = composition?.nodes.get(nodeId) ?? object(await readJson(files, sourcePath, `Node '${nodeId}'`), `Node '${nodeId}'`);
     validateDefinition(nodeDefinitionSchema, definition, `Node '${nodeId}'`);
     if (definition.schemaVersion !== 1 || definition.id !== nodeId || typeof definition.providerProfile !== "string" ||
         !Array.isArray(definition.instructions) || !definition.instructions.every((item) => typeof item === "string") ||
@@ -121,8 +130,8 @@ export async function inspectWorkflowDefinition(
       }
     }
   }
-  if (!graph && workflow.feedbackRouting !== undefined) {
-    const feedbackRouting = validateFeedbackRouting(workflow.feedbackRouting, priorOutputs.map(({ nodeId, outputs }) => ({ id: nodeId, outputs })), contracts);
+  if (!graph && authored.feedbackRouting !== undefined) {
+    const feedbackRouting = validateFeedbackRouting(authored.feedbackRouting, priorOutputs.map(({ nodeId, outputs }) => ({ id: nodeId, outputs })), contracts);
     validateFeedbackRuntimeInputs(feedbackRouting, nodes.map((node) => ({ id: String(node.id), inputs: node.inputs as Record<string, unknown> })));
   }
   return {
@@ -135,8 +144,9 @@ export async function inspectWorkflowDefinition(
         execution: graph.workflow.execution,
         outputs: graph.workflow.outputs,
         ...(isRecord(workflow.inputs) ? { inputs: workflow.inputs } : {}),
+        ...(composition ? { schemaVersion: 3, steps: composition.steps, workflowGroups: composition.groups } : {}),
       }
-      : { id: workflowId, sourcePath: workflowPath, nodes: workflow.nodes, ...(isRecord(workflow.inputs) ? { inputs: workflow.inputs } : {}), ...(workflow.feedbackRouting === undefined ? {} : { feedbackRouting: workflow.feedbackRouting }) },
+      : { id: workflowId, sourcePath: workflowPath, nodes: workflow.nodes, ...(isRecord(workflow.inputs) ? { inputs: workflow.inputs } : {}), ...(authored.feedbackRouting === undefined ? {} : { feedbackRouting: authored.feedbackRouting }) },
     nodes,
     contracts,
   };

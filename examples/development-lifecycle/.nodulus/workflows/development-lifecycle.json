@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 3,
+  "id": "development-lifecycle",
+  "steps": [
+    {
+      "id": "implement",
+      "kind": "workflow",
+      "workflow": "develop",
+      "inputs": {
+        "requirements": {
+          "from": "request",
+          "contract": "request.v1"
+        }
+      }
+    },
+    {
+      "id": "verify",
+      "kind": "workflow",
+      "workflow": "test",
+      "inputs": {
+        "changes": {
+          "from": "implement.changes",
+          "contract": "change.v1"
+        }
+      }
+    }
+  ],
+  "execution": {
+    "kind": "dag",
+    "maxConcurrency": 1,
+    "dependsOn": {
+      "implement": [],
+      "verify": [
+        "implement"
+      ]
+    }
+  },
+  "outputs": [
+    {
+      "name": "changes",
+      "from": "implement.changes",
+      "contract": "change.v1"
+    },
+    {
+      "name": "testReport",
+      "from": "verify.testReport",
+      "contract": "test-report.v1"
+    }
+  ]
+}

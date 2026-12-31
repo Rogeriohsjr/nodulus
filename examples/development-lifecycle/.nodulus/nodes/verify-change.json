@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "verify-change",
+  "providerProfile": "example",
+  "instructions": [
+    ".nodulus/instructions/verify-change.md"
+  ],
+  "inputs": {
+    "changes": {
+      "from": "caller.changes",
+      "contract": "change.v1"
+    }
+  },
+  "expectedOutputs": [
+    {
+      "name": "testReport",
+      "contract": "test-report.v1"
+    }
+  ]
+}

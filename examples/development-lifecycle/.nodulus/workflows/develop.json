@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 2,
+  "id": "develop",
+  "nodes": [
+    "prepare-change"
+  ],
+  "inputs": {
+    "requirements": {
+      "contract": "request.v1"
+    }
+  },
+  "execution": {
+    "kind": "dag",
+    "maxConcurrency": 1,
+    "dependsOn": {
+      "prepare-change": []
+    }
+  },
+  "outputs": [
+    {
+      "name": "changes",
+      "from": "prepare-change.changes",
+      "contract": "change.v1"
+    }
+  ]
+}

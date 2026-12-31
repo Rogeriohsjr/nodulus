@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 2,
+  "id": "test",
+  "nodes": [
+    "verify-change"
+  ],
+  "inputs": {
+    "changes": {
+      "contract": "change.v1"
+    }
+  },
+  "execution": {
+    "kind": "dag",
+    "maxConcurrency": 1,
+    "dependsOn": {
+      "verify-change": []
+    }
+  },
+  "outputs": [
+    {
+      "name": "testReport",
+      "from": "verify-change.testReport",
+      "contract": "test-report.v1"
+    }
+  ]
+}

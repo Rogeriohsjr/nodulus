@@ -125,6 +125,27 @@ Schema-2 inspection reports `workflow.executionSupported: true`. Runtime admits 
 
 The built archive includes a complete [parallel review example](../examples/parallel-review/README.md). It prepares a brief, runs security and quality reviews before a join, and produces a separate audit output. Its README explains local archive installation, provider configuration and the installed CLI commands. The example's validator is pure; resource-free nodes consume captured inputs without writing shared workspace data. A local archive test does not establish registry publication or live-provider compatibility.
 
+### Call a reusable workflow as a step
+
+Use a schema-version-3 workflow when a DAG should call other workflows. A `node` step references a node definition (`{ "id": "summarize", "kind": "node", "node": "summary-node" }`); a `workflow` step references a same-project schema-version-2 DAG. Assign a distinct step `id` per call, even when calling the same workflow twice. Each child remains runnable on its own. A call supplies one `{ "from", "contract" }` mapping per child caller input and exposes only the child's declared output aliases. `caller.` is reserved for caller inputs in mappings; rename an ancestor step if its output reference would use that prefix.
+
+```json
+{
+  "schemaVersion": 3,
+  "id": "development-lifecycle",
+  "steps": [
+    { "id": "implement", "kind": "workflow", "workflow": "develop", "inputs": { "requirements": { "from": "request", "contract": "request.v1" } } },
+    { "id": "verify", "kind": "workflow", "workflow": "test", "inputs": { "changes": { "from": "implement.changes", "contract": "change.v1" } } }
+  ],
+  "execution": { "kind": "dag", "maxConcurrency": 1, "dependsOn": { "implement": [], "verify": ["implement"] } },
+  "outputs": [{ "name": "testReport", "from": "verify.testReport", "contract": "test-report.v1" }]
+}
+```
+
+All child nodes must finish successfully before a downstream step can run, even if the mapped output is produced early. The entire graph shares one run ID, so answer a child clarification through the parent run. Workflow inspection shows named steps and their expanded nodes; run inspection shows `workflowGroups` beside node evidence. Resume uses the captured expansion, not a newly edited child definition.
+
+This version permits only same-project schema-2 targets, not calls to sequential or other composed workflows. The child must declare `maxConcurrency` at least as large as the parent; setting both to `1` is the simplest sequential setup. Resource declarations belong to actual nodes, not to call steps. Named locks are shared across the full expanded DAG; a node without a declaration takes `workspace`, and `[]` explicitly opts out. Export and replay operate on the expanded DAG, not the authoring call structure. See the [development lifecycle example](../examples/development-lifecycle/README.md) for standalone and composed runs.
+
 ## Inspect a saved run
 
 Use the saved checkpoint and event evidence to explain a run without resuming it:
