@@ -12,6 +12,14 @@ nodulus --help
 
 For project setup and usage, see the [Nodulus user guide](docs/user-guide.md).
 
+### Rerun from a step (source checkout)
+
+```sh
+node dist/bin.js rerun <run-id> --from <node-id> --confirm --json
+```
+
+Build the checkout first with `npm run build`. For `A → B → C`, rerunning from `B` creates a new run, reuses A’s verified saved output, executes B again, and then executes C with the new B output. The original run is unchanged. `--confirm` acknowledges that provider actions or validators can repeat side effects. This first version accepts successful, original schema-1 sequential runs without feedback routing or prior clarification. Reused steps cannot have needed response-only repair. If the new run requests clarification, resume its new run ID.
+
 Status: folders 00 through 08 are implemented and independently reviewed: initialization, request capture, validated node outcomes, sequential workflows, persisted pause/resume, bounded repair/crash detection, Codex/Cursor adapters, and local package installation/upgrades. Hosted Windows, macOS and Linux checks exercise the scenario and package install/upgrade suites. The public package identity is `@rogeriohsjr/nodulus`; release and registry validation status is recorded in folder 09. The generated project has no configured provider. Adapter tests use real local fixture executables; Codex, OpenCode/Ollama, and Cursor have separate Windows live proof, while macOS/Linux live-provider compatibility remains pending.
 
 The source checkout also includes reviewed bounded feedback routing and read-only inspection/export/replay. Schema-version-2 workflows add bounded concurrent branches, artifact joins, independent terminal paths, named outputs and durable multiple-question resume. All parallel phases have independent local acceptance; the complete Windows quality gate passed644 runtime and19 installed-package tests. Exact-head hosted validation and consolidated delivery are tracked in [final integration PR37](https://github.com/Rogeriohsjr/nodulus/pull/37). See the [parallel checkpoint evidence](https://github.com/Rogeriohsjr/nodulus/blob/4cee5612638130cc9a05e929568d1b97ade9dce6/docs/implementation/16-parallel-workflows/phase5-evidence.md) for exact results and limits. Source and archive validation are separate from package publication.

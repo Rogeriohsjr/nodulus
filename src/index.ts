@@ -8,3 +8,5 @@ export { inspectWorkflow } from "./application/inspect-workflow.js";
 export { inspectRun } from "./application/inspect-run.js";
 export { exportRunDiagnostic } from "./application/export-run.js";
 export { replaySavedRun } from "./application/replay-run.js";
+export { rerunWorkflow } from "./application/rerun-workflow.js";
+export type { RerunWorkflowRequest } from "./application/rerun-workflow.js";

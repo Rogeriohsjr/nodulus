@@ -8,6 +8,7 @@ import { LocalProjectSettings } from "./adapters/storage/local-project-settings.
 import { createDefaultProviderPort } from "./adapters/providers/default-provider-port.js";
 import { runWorkflow, type ProviderPort } from "./application/run-workflow.js";
 import { getRunStatus, resumeWorkflow } from "./application/resume-workflow.js";
+import { rerunWorkflow } from "./application/rerun-workflow.js";
 import { inspectWorkflow } from "./application/inspect-workflow.js";
 import { inspectRun } from "./application/inspect-run.js";
 import { exportRunDiagnostic } from "./application/export-run.js";
@@ -234,6 +235,24 @@ export async function runCli(
       } else {
         output.writeOut(`Run ${result.runId}: ${result.status}\n`);
       }
+      commandExitCode = result.status === "success" ? 0 : result.status === "needs_input" ? 2 : 1;
+    });
+
+  program
+    .command("rerun <run-id>")
+    .description("Fork a successful sequential run from a captured node")
+    .requiredOption("--from <node-id>", "captured node to rerun from")
+    .option("--confirm", "confirm that rerun may repeat external side effects")
+    .option("--project <path>", "project directory; defaults to nearest project")
+    .option("--json", "write a machine-readable result")
+    .action(async (runId: string, options: { from: string; confirm?: boolean; project?: string; json?: boolean }) => {
+      const projectRoot = options.project ? resolve(options.project) : await settingsStore.findNearestProject(dependencies.cwd ?? process.cwd());
+      if (!projectRoot) throw new NodulusError("PROJECT_NOT_FOUND", "No Nodulus project found. Pass --project <path>.");
+      const provider = dependencies.provider ?? createDefaultProviderPort(projectRoot);
+      const result = await rerunWorkflow({ projectRoot, runId, fromNodeId: options.from, confirmed: options.confirm === true }, provider);
+      if (options.json) writeEnvelope(output.writeOut, { schemaVersion: 1, status: result.status, runId: result.runId, result: result.result });
+      else if (result.status === "error") output.writeErr(`Run ${result.runId} failed.\n`);
+      else output.writeOut(`Run ${result.runId}: ${result.status}\n`);
       commandExitCode = result.status === "success" ? 0 : result.status === "needs_input" ? 2 : 1;
     });
 
