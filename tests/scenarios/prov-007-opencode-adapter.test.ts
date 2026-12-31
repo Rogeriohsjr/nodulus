@@ -281,3 +281,61 @@ test.each([
     cleanupProviderProject(project);
   }
 });
+
+test("PROV-007 OpenCode v2 uses standalone discovery and invocation without legacy --dir", async () => {
+  const { project, logPath, probePath } = await createProviderScenario("opencode", "v2-success");
+  try {
+    const result = await runDefaultProviderCli(project, "Use the pinned v2 provider.");
+    expect(result.code, JSON.stringify(result.envelope)).toBe(0);
+    expect(result.envelope.result.artifacts[0].data.message).toBe("fixture result");
+    expect(readProviderCalls(probePath).map(probe => probe.argv)).toEqual([["--version"], ["--standalone", "models"]]);
+    const [call] = readProviderCalls(logPath);
+    expect(call.argv).toEqual(["--standalone", "run", "--format", "json", "--thinking", "--model", "ollama/qwen3.5:9b", "--agent", "build"]);
+    expect(call.stdin).toContain("Use the pinned v2 provider.");
+  } finally { cleanupProviderProject(project); }
+});
+
+test("PROV-007 OpenCode v2 repairs through the same session and does not replay build", async () => {
+  const { project, logPath } = await createProviderScenario("opencode", "repair-v2");
+  try {
+    const result = await runDefaultProviderCli(project, "Repair the response only.");
+    expect(result.code, JSON.stringify(result.envelope)).toBe(0);
+    expect(result.envelope.result.artifacts[0].data.message).toBe("fixture repaired result");
+    const calls = readProviderCalls(logPath);
+    expect(calls).toHaveLength(2);
+    expect(calls.filter(call => call.argv.includes("build"))).toHaveLength(1);
+    expect(calls[1].argv).toEqual(["--standalone", "run", "--format", "json", "--thinking", "--model", "ollama/qwen3.5:9b", "--agent", "nodulus-response", "--session", "fixture-response-only-session"]);
+  } finally { cleanupProviderProject(project); }
+});
+
+test("PROV-007 OpenCode v2 rejects a missing exact model before inference", async () => {
+  const { project, logPath, probePath } = await createProviderScenario("opencode", "v2-model-unavailable");
+  try {
+    const result = await runDefaultProviderCli(project, "Do not use another model.");
+    expect(result.code).toBe(1);
+    expect(result.envelope.result.error.code).toBe("PROVIDER_MODEL_UNAVAILABLE");
+    expect(readProviderCalls(probePath).map(probe => probe.argv)).toEqual([["--version"], ["--standalone", "models"]]);
+    expect(readProviderCalls(logPath)).toEqual([]);
+  } finally { cleanupProviderProject(project); }
+});
+
+test("PROV-007 OpenCode v2 does not expand the Ollama-only provider profile to another listed provider", async () => {
+  const { project, logPath } = await createProviderScenario("opencode", "v2-success", { model: "anthropic/fixture:latest" });
+  try {
+    const result = await runDefaultProviderCli(project, "Do not send this to another provider.");
+    expect(result.code).toBe(1);
+    expect(result.envelope.result.error.code).toBe("PROVIDER_MODEL_UNAVAILABLE");
+    expect(readProviderCalls(logPath)).toEqual([]);
+  } finally { cleanupProviderProject(project); }
+});
+
+test("PROV-007 fails closed on an unverified future OpenCode major before inference", async () => {
+  const { project, logPath, probePath } = await createProviderScenario("opencode", "future-version");
+  try {
+    const result = await runDefaultProviderCli(project, "Do not assume an unknown CLI protocol.");
+    expect(result.code).toBe(1);
+    expect(result.envelope.result.error.code).toBe("PROVIDER_VERSION_UNSUPPORTED");
+    expect(readProviderCalls(probePath).map(probe => probe.argv)).toEqual([["--version"]]);
+    expect(readProviderCalls(logPath)).toEqual([]);
+  } finally { cleanupProviderProject(project); }
+});
