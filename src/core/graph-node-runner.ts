@@ -92,7 +92,7 @@ export function isGraphEvidenceWriteError(error: unknown): error is GraphEvidenc
 export type GraphNodeRunnerContext = {
   request: IntakeRequest;
   runId: string;
-  context: DefinitionContext & { validatorHashes?: Record<string, string> };
+  context: DefinitionContext & { validatorHashes?: Record<string, string>; workflowComposition?: unknown };
   inputs: CapturedInputs;
   node: Node;
   attempt: number;
@@ -128,9 +128,13 @@ export async function runGraphNode(args: GraphNodeRunnerContext): Promise<GraphN
     const profile = structuredClone(context.providerProfiles[node.providerProfile] ?? {});
     const operationTimeoutMs = profileTimeoutMs(profile);
     const ownAnswers = structuredClone(args.answers ?? {});
-    const nodeInstructions = inputs.instructions.filter((item) =>
-      node.instructions.some((instruction) => path.resolve(request.projectRoot, instruction) === path.resolve(item.path)),
-    );
+    const instructionPaths = node.instructions.map((instruction) => path.resolve(request.projectRoot, instruction));
+    const nodeInstructions = context.workflowComposition === undefined
+      ? inputs.instructions.filter((item) => instructionPaths.includes(path.resolve(item.path)))
+      : instructionPaths.flatMap((absolute) => {
+        const captured = inputs.instructions.find((item) => path.resolve(item.path) === absolute);
+        return captured === undefined ? [] : [captured];
+      });
     const prompt = buildPrompt(context, node, nodeInstructions, mappedInputs, ownAnswers);
     let issue: { code: string; errors: string[]; stderr?: string } | undefined;
     let parsed: ReturnType<typeof parseProviderOutcome> | undefined;

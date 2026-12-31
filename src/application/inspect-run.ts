@@ -6,6 +6,7 @@ import { readRunStatusEvidence, ENGINE_VERSION, type RunStatusResult } from "./r
 import { readCapturedGraphContext } from "./captured-graph-context.js";
 import { verifyGraphInspectionArtifacts } from "../core/graph-resume-evidence.js";
 import type { GraphRunCheckpoint } from "../core/graph-state.js";
+import { validatedWorkflowGroups } from "../core/workflow-composition.js";
 
 type RecordValue = Record<string, unknown>;
 type AttemptSummary = { nodeId: string; attempt: number; events: number; callIds: string[] };
@@ -64,12 +65,12 @@ export async function inspectRun(
   if (routedEvidenceExists && (!isRecord(definitions) || !isRecord(definitions.workflow) || !isRecord(definitions.workflow.feedbackRouting))) {
     diagnostics.push("Captured feedback-routing definition is missing or invalid; routed artifact acceptance cannot be established.");
   }
-  const graphArtifacts = checkpoint.schemaVersion === 2
+  const graphInspection = checkpoint.schemaVersion === 2
     ? await readVerifiedGraphArtifacts(projectRoot, runId, status.checkpoint, eventsText, storage, diagnostics)
     : undefined;
   const artifacts = feedback.feedbackRouting
     ? feedback.currentArtifacts
-    : routedEvidenceExists ? [] : (graphArtifacts ?? await readArtifacts(projectRoot, runId, storage, events, diagnostics));
+    : routedEvidenceExists ? [] : (graphInspection?.artifacts ?? await readArtifacts(projectRoot, runId, storage, events, diagnostics));
   const validation = await readValidation(projectRoot, runId, storage, events, diagnostics);
   const routing = isRecord(checkpoint.feedbackRouting) ? checkpoint.feedbackRouting : {};
   const regions = isRecord(routing.regions) ? routing.regions : {};
@@ -91,6 +92,7 @@ export async function inspectRun(
     timeline: events,
     attempts,
     artifacts,
+    ...(graphInspection?.workflowGroups ? { workflowGroups: graphInspection.workflowGroups } : {}),
     ...(feedback.feedbackRouting ? { feedbackRouting: feedback.feedbackRouting } : {}),
     validation,
     uncertainty,
@@ -139,7 +141,7 @@ async function readVerifiedGraphArtifacts(
   eventsText: string | undefined,
   storage: IntakeStorage,
   diagnostics: string[],
-): Promise<ArtifactReference[]> {
+): Promise<{ artifacts: ArtifactReference[]; workflowGroups?: RecordValue }> {
   try {
     if (!eventsText || !isRecord(checkpointValue)) throw new NodulusError("RUN_STATE_INVALID", "Graph event history or checkpoint is unavailable.");
     const checkpoint = checkpointValue as unknown as GraphRunCheckpoint;
@@ -162,10 +164,17 @@ async function readVerifiedGraphArtifacts(
         });
       }
     }
-    return artifacts;
+    const { workflowGroups: groups, workflowComposition } = JSON.parse(captured.definitionsText) as RecordValue;
+    if (groups === undefined && workflowComposition === undefined) return { artifacts };
+    const workflowGroups = validatedWorkflowGroups(groups, workflowComposition, captured.context.workflow.nodes);
+    if (!workflowGroups) {
+      diagnostics.push("Captured workflow groups do not match the composition manifest and expanded nodes.");
+      return { artifacts };
+    }
+    return { artifacts, workflowGroups };
   } catch (error) {
     diagnostics.push(error instanceof Error ? error.message : "Captured graph artifact evidence is unavailable.");
-    return [];
+    return { artifacts: [] };
   }
 }
 

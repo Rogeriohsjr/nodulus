@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "prepare-change",
+  "providerProfile": "example",
+  "instructions": [
+    ".nodulus/instructions/prepare-change.md"
+  ],
+  "inputs": {
+    "requirements": {
+      "from": "caller.requirements",
+      "contract": "request.v1"
+    }
+  },
+  "expectedOutputs": [
+    {
+      "name": "changes",
+      "contract": "change.v1"
+    }
+  ]
+}

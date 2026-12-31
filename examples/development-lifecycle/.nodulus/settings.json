@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "defaultWorkflow": "development-lifecycle",
+  "providerProfiles": {
+    "example": {
+      "enabled": true,
+      "executable": "node",
+      "model": "example",
+      "timeoutMs": 5000
+    }
+  }
+}

@@ -20,6 +20,7 @@
     "LICENSE",
     "NOTICE",
     "examples/parallel-review/**",
+    "examples/development-lifecycle/**",
     "scripts/task-workflow/**",
     "examples/feedback-routing/**",
     "examples/task-planning/**",
