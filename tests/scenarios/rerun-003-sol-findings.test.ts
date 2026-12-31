@@ -15,6 +15,55 @@ async function run(args: string[], project: string, calls: ProviderInvocation[],
 const success = (...args: Parameters<typeof sequenceSuccess>) => sequenceSuccess(...args);
 const originalReplies = () => [success("A", "findings", "finding.v1"), success("B", "implementation", "implementation.v1"), success("C", "review", "review.v1")];
 
+test.each(["invalid provider output", "validator failure"])("RERUN-003 accepts settled run.failed evidence for %s before a retry", async (failureKind) => {
+  const project = createInitializedProject(`rerun-failed-${failureKind.replaceAll(" ", "-")}`); const calls: ProviderInvocation[] = [];
+  try {
+    configureSequenceProject(project);
+    let replies: string[];
+    if (failureKind === "invalid provider output") {
+      replies = [success("A", "findings", "finding.v1"), JSON.stringify({ status: "success", artifacts: [{ name: "wrong", contract: "implementation.v1", data: { text: "bad" } }] }), success("fixed B", "implementation", "implementation.v1"), success("C", "review", "review.v1")];
+    } else {
+      const nodeFile = path.join(project, ".nodulus", "nodes", "build.json");
+      const node = JSON.parse(readFileSync(nodeFile, "utf8")); node.expectedOutputs[0].validator = "reject.mjs"; writeFileSync(nodeFile, JSON.stringify(node));
+      writeFileSync(path.join(project, "reject.mjs"), 'process.stdout.write(JSON.stringify({valid:false,errors:["no"]}));');
+      replies = [success("A", "findings", "finding.v1"), success("bad B", "implementation", "implementation.v1"), success("fixed B", "implementation", "implementation.v1"), success("C", "review", "review.v1")];
+    }
+    const original = await run(["run", "--project", project, "--workflow", "example", "--request", "go", "--json"], project, calls, replies);
+    expect(original.envelope.status).toBe("error");
+    if (failureKind === "validator failure") writeFileSync(path.join(project, "reject.mjs"), 'process.stdout.write(JSON.stringify({valid:true,errors:[]}));');
+    const rerun = await run(["rerun", original.envelope.runId, "--from", "build", "--project", project, "--confirm", "--json"], project, calls, replies);
+    expect(rerun.envelope.status).toBe("success");
+    expect(calls.map((call) => call.nodeId)).toEqual(failureKind === "invalid provider output" ? ["analyze", "build", "build", "review"] : ["analyze", "build", "build", "review"]);
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+test("RERUN-002 refuses an active source under its production run lock without creating a child or calling providers", async () => {
+  const project = createInitializedProject("rerun-active-lock"); const calls: ProviderInvocation[] = [];
+  let releaseProvider!: (value: string) => void;
+  let observedProvider!: () => void;
+  const providerStarted = new Promise<void>((resolve) => { observedProvider = resolve; });
+  const response = new Promise<string>((resolve) => { releaseProvider = resolve; });
+  const invoke = (args: string[], provider: CliDependencies["provider"]) => {
+    let stdout = "";
+    const pending = runCli(["node", "nodulus", ...args], { writeOut: (value) => { stdout += value; }, writeErr: () => {} }, { cwd: project, provider });
+    return { pending, output: () => stdout };
+  };
+  try {
+    configureSequenceProject(project);
+    const active = invoke(["run", "--workflow", "example", "--request", "go", "--json"], { async invoke(call) { calls.push(call); observedProvider(); return response; } });
+    await providerStarted;
+    const runs = path.join(project, ".nodulus", "runs"); const before = readdirSync(runs);
+    let rerunOutput = "";
+    const rejectedCode = await runCli(["node", "nodulus", "rerun", before[0]!, "--from", "analyze", "--project", project, "--confirm", "--json"], { writeOut: (value) => { rerunOutput += value; }, writeErr: () => {} }, { cwd: project, provider: { async invoke(call) { calls.push(call); return ""; } } });
+    expect(rejectedCode).toBe(1);
+    expect(JSON.parse(rerunOutput).result.code).toBe("RERUN_SOURCE_UNSUPPORTED");
+    expect(readdirSync(runs)).toEqual(before);
+    expect(calls).toHaveLength(1);
+    releaseProvider(success("A", "findings", "finding.v1"));
+    await active.pending;
+  } finally { releaseProvider(success("A", "findings", "finding.v1")); rmSync(project, { recursive: true, force: true }); }
+});
+
 test("RERUN-002 rejects deleted suffix instruction from saved inputs", async () => {
   const project = createInitializedProject("rerun-missing-instruction"); const calls: ProviderInvocation[] = [];
   try {

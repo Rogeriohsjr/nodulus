@@ -78,9 +78,11 @@ export async function inspectWorkflowDefinition(
     for (const instructionPath of instructionPaths) await readText(files, instructionPath, `Instruction '${path.relative(root, instructionPath)}'`);
 
     const expectedOutputs: Array<Record<string, unknown>> = [];
+    const outputNames = new Set<string>();
     for (const value of definition.expectedOutputs) {
       const output = object(value, `Output definition for node '${nodeId}'`);
-      if (typeof output.name !== "string" || typeof output.contract !== "string") throw new NodulusError("CONFIGURATION_INVALID", `Node '${nodeId}' has an invalid output declaration.`);
+      if (typeof output.name !== "string" || typeof output.contract !== "string" || !idPattern.test(output.name) || outputNames.has(output.name)) throw new NodulusError("CONFIGURATION_INVALID", `Node '${nodeId}' has an invalid or duplicate output name '${String(output.name)}'.`);
+      outputNames.add(output.name);
       await addContract(root, files, contracts, output.contract);
       const validatorPath = typeof output.validator === "string" ? resolveProjectPath(root, output.validator, `Validator for '${nodeId}.${output.name}'`) : undefined;
       if (validatorPath) await readText(files, validatorPath, `Validator '${output.validator as string}'`);
