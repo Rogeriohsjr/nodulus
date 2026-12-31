@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { AnySchema } from "ajv";
 import { LocalIntakeStorage } from "../adapters/storage/local-intake-storage.js";
@@ -69,6 +70,51 @@ type SavedInputs = { request: string; callerInputs?: Record<string, unknown>; in
 type SavedReference = { path: string; mode: "snapshot" | "workspace"; sha256: string };
 
 export const ENGINE_VERSION = "1.0.0";
+
+async function validateRerunPrefix(storage: IntakeStorage, projectRoot: string, runId: string): Promise<void> {
+  let raw: string;
+  try { raw = await storage.readRunFile(projectRoot, runId, "context/rerun.json"); }
+  catch {
+    try {
+      const events = await storage.readRunFile(projectRoot, runId, "events.jsonl");
+      if (events.split(/\r?\n/).some((line) => line && (JSON.parse(line) as { event?: unknown }).event === "run.rerun.created")) {
+        throw new NodulusError("RUN_STATE_INVALID", "Rerun lineage manifest is missing.");
+      }
+    } catch (error) { if (error instanceof NodulusError) throw error; }
+    return;
+  }
+  let lineage: { prefixDigests?: Record<string, unknown>; reusedNodes?: unknown };
+  try { lineage = JSON.parse(raw) as typeof lineage; }
+  catch { throw new NodulusError("RUN_STATE_INVALID", "Rerun lineage is malformed."); }
+  if (!lineage.prefixDigests || typeof lineage.prefixDigests !== "object" || Array.isArray(lineage.prefixDigests) || !Array.isArray(lineage.reusedNodes)) {
+    throw new NodulusError("RUN_STATE_INVALID", "Rerun prefix integrity manifest is missing or invalid.");
+  }
+  const definitions = JSON.parse(await storage.readRunFile(projectRoot, runId, "context/definitions.json")) as { nodes?: Array<{ id?: unknown; expectedOutputs?: Array<{ name?: unknown }> }> };
+  const expectedFiles = lineage.reusedNodes.flatMap((nodeId) => {
+    if (typeof nodeId !== "string") throw new NodulusError("RUN_STATE_INVALID", "Rerun reused-node list is invalid.");
+    const node = definitions.nodes?.find((candidate) => candidate.id === nodeId);
+    if (!node || !Array.isArray(node.expectedOutputs)) throw new NodulusError("RUN_STATE_INVALID", "Rerun reused-node definition is unavailable.");
+    return node.expectedOutputs.map((output) => {
+      if (typeof output.name !== "string") throw new NodulusError("RUN_STATE_INVALID", "Rerun reused output definition is invalid.");
+      return `nodes/${nodeId}/artifacts/${output.name}.json`;
+    });
+  });
+  if (!isDeepStrictEqual(Object.keys(lineage.prefixDigests).sort(), expectedFiles.sort())) {
+    throw new NodulusError("RUN_STATE_INVALID", "Rerun prefix integrity manifest no longer matches its captured node outputs.");
+  }
+  for (const [file, expected] of Object.entries(lineage.prefixDigests)) {
+    if (!file.startsWith("nodes/") || !file.includes("/artifacts/") || typeof expected !== "string" || !/^[0-9a-f]{64}$/.test(expected)) {
+      throw new NodulusError("RUN_STATE_INVALID", "Rerun prefix integrity manifest is invalid.");
+    }
+    let bytes: string;
+    try { bytes = await storage.readRunFile(projectRoot, runId, file); }
+    catch { throw new NodulusError("RUN_STATE_INVALID", `Inherited rerun artifact '${file}' is unavailable.`); }
+    if (createHash("sha256").update(bytes).digest("hex") !== expected) {
+      throw new NodulusError("RUN_STATE_INVALID", `Inherited rerun artifact '${file}' changed after child creation.`);
+    }
+  }
+}
+
 
 export async function getRunStatus(
   projectRoot: string,
@@ -267,6 +313,7 @@ async function resumeWorkflowLocked(
   if ((checkpoint.engineVersion ?? definitions.engineVersion) !== ENGINE_VERSION || (definitions.engineVersion ?? ENGINE_VERSION) !== ENGINE_VERSION) {
     throw new NodulusError("ENGINE_VERSION_UNSUPPORTED", "This run was captured by an incompatible Nodulus engine version; resume it with the matching version or start a new run.");
   }
+  await validateRerunPrefix(storage, projectRoot, runId);
   await validateFeedbackResumeEvidence(storage, projectRoot, runId, checkpoint, definitions, pending);
   await validateWorkspaceReferences(projectRoot, references, storage);
   validateAnswers(request.answers, pending.answerContract);

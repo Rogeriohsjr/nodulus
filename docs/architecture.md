@@ -30,7 +30,7 @@ The feedback-routing source branch also provides read-only run inspection, diagn
 
 ## CLI baseline
 
-Commands: `init`, `doctor`, `run`, `inspect workflow`, `inspect run`, `inspect export`, `inspect replay`, `status`, `resume`, `--help`, `--version`.
+Commands: `init`, `doctor`, `run`, `inspect workflow`, `inspect run`, `inspect export`, `inspect replay`, `status`, `resume`, `rerun`, `--help`, `--version`.
 `--project <path>` is explicit; otherwise find the nearest ancestor with `.nodulus/settings.json`. Init defaults to cwd.
 
 ```text
