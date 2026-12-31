@@ -282,7 +282,7 @@ async function checkOpenCodeModel(executable: string, profile: Record<string, un
   if (typeof profile.model !== "string" || profile.model.trim() === "") {
     throw new NodulusError("CONFIGURATION_INVALID", "OpenCode provider profiles require a non-empty model.");
   }
-  if (!profile.model.startsWith("ollama/")) throw new NodulusError("PROVIDER_MODEL_UNAVAILABLE", "The OpenCode adapter supports only Ollama model IDs.");
+  if (isOpenCodeV2(version) && !profile.model.startsWith("ollama/")) throw new NodulusError("PROVIDER_MODEL_UNAVAILABLE", "The OpenCode adapter supports only Ollama model IDs.");
   let result;
   try { result = await runProcess(executable, isOpenCodeV2(version) ? ["--standalone", "models"] : ["models", "ollama"], { cwd, timeoutMs: Math.min(timeoutMs, 30_000), ...(signal ? { signal } : {}) }); }
   catch (error) { throw new NodulusError("PROVIDER_MODEL_UNAVAILABLE", `OpenCode model discovery could not be started: ${messageOf(error)}`); }
