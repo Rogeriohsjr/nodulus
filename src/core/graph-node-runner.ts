@@ -14,6 +14,7 @@ import { copyPhysicalFailureEvidence, getPhysicalFailureEvidence } from "./ports
 import type { ProcessCleanupUnverified } from "./ports/physical-process.js";
 import { createRuntimeEvidencePublication } from "./graph-operation.js";
 import { NodulusError } from "./shared/nodulus-error.js";
+import { resolveProviderTimeoutMs } from "./shared/provider-timeout.js";
 
 export type GraphNodeSuccess = {
   status: "success";
@@ -59,8 +60,7 @@ class GraphEvidenceWriteError extends NodulusError {
 type ProfileOperationSignal = { signal: AbortSignal; deadlineError: () => NodulusError | undefined; dispose: () => void };
 
 function profileTimeoutMs(profile: Record<string, unknown>): number {
-  const value = profile.timeoutMs;
-  return typeof value === "number" && Number.isFinite(value) ? Math.max(1, Math.min(value, 600_000)) : 600_000;
+  return resolveProviderTimeoutMs(profile.timeoutMs);
 }
 
 function createProfileOperationSignal(parent: AbortSignal, timeoutMs: number, operation: "availability" | "invoke" | "response-only repair"): ProfileOperationSignal {
