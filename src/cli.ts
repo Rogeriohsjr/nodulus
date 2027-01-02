@@ -10,6 +10,7 @@ import { runWorkflow, type ProviderPort } from "./application/run-workflow.js";
 import { getRunStatus, resumeWorkflow } from "./application/resume-workflow.js";
 import { rerunWorkflow } from "./application/rerun-workflow.js";
 import { inspectWorkflow } from "./application/inspect-workflow.js";
+import { preflightWorkflow } from "./application/preflight-workflow.js";
 import { inspectRun } from "./application/inspect-run.js";
 import { exportRunDiagnostic } from "./application/export-run.js";
 import { replaySavedRun } from "./application/replay-run.js";
@@ -170,6 +171,24 @@ export async function runCli(
     });
 
   program
+    .command("preflight")
+    .description("Validate workflow wiring and optionally probe models without executing workflow steps")
+    .requiredOption("--workflow <id>", "workflow ID to validate")
+    .option("--project <path>", "project directory; defaults to nearest project")
+    .option("--live", "request bounded provider probes (unverified adapters fail closed)")
+    .option("--json", "write a machine-readable result")
+    .action(async (options: { workflow: string; project?: string; live?: boolean; json?: boolean }) => {
+      const projectRoot = options.project
+        ? resolve(options.project)
+        : await settingsStore.findNearestProject(dependencies.cwd ?? process.cwd());
+      if (!projectRoot) throw new NodulusError("PROJECT_NOT_FOUND", "No Nodulus project found. Pass --project <path>.");
+      const { ready, result } = await preflightWorkflow(projectRoot, options.workflow, options.live === true);
+      if (options.json) writeEnvelope(output.writeOut, { schemaVersion: 1, status: ready ? "success" : "error", runId: null, result });
+      else output.writeOut(`${JSON.stringify(result, null, 2)}\n`);
+      if (!ready) commandExitCode = 1;
+    });
+
+  program
     .command("run")
     .description("Run a workflow and validate its node outcomes")
     .option("--project <path>", "project directory; defaults to nearest project")
@@ -240,16 +259,17 @@ export async function runCli(
 
   program
     .command("rerun <run-id>")
-    .description("Fork a successful sequential run from a captured node")
+    .description("Fork a settled sequential run from a captured node")
     .requiredOption("--from <node-id>", "captured node to rerun from")
+    .option("--model <model-id>", "override the model for the selected node only")
     .option("--confirm", "confirm that rerun may repeat external side effects")
     .option("--project <path>", "project directory; defaults to nearest project")
     .option("--json", "write a machine-readable result")
-    .action(async (runId: string, options: { from: string; confirm?: boolean; project?: string; json?: boolean }) => {
+    .action(async (runId: string, options: { from: string; model?: string; confirm?: boolean; project?: string; json?: boolean }) => {
       const projectRoot = options.project ? resolve(options.project) : await settingsStore.findNearestProject(dependencies.cwd ?? process.cwd());
       if (!projectRoot) throw new NodulusError("PROJECT_NOT_FOUND", "No Nodulus project found. Pass --project <path>.");
       const provider = dependencies.provider ?? createDefaultProviderPort(projectRoot);
-      const result = await rerunWorkflow({ projectRoot, runId, fromNodeId: options.from, confirmed: options.confirm === true }, provider);
+      const result = await rerunWorkflow({ projectRoot, runId, fromNodeId: options.from, confirmed: options.confirm === true, model: options.model }, provider);
       if (options.json) writeEnvelope(output.writeOut, { schemaVersion: 1, status: result.status, runId: result.runId, result: result.result });
       else if (result.status === "error") output.writeErr(`Run ${result.runId} failed.\n`);
       else output.writeOut(`Run ${result.runId}: ${result.status}\n`);

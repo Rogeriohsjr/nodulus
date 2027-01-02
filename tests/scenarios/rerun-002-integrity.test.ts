@@ -41,6 +41,76 @@ test("RERUN-002 does not invoke C when rerun B fails", async () => {
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
+test("RERUN-002 forks a settled node pause without answering or changing the source", async () => {
+  const project = createInitializedProject("rerun-paused-source"); const calls: ProviderInvocation[] = [];
+  try {
+    configureSequenceProject(project);
+    const original = await run(["run", "--workflow", "example", "--request", "go", "--json"], project, calls, [
+      sequenceSuccess("A", "findings", "finding.v1"),
+      JSON.stringify({ status: "needs_input", request: { id: "prompt-b", questions: [{ id: "choice", message: "Choose" }], answerContract: { type: "object" } } }),
+    ]);
+    expect(original.code).toBe(2);
+    const id = original.envelope.runId;
+    const base = path.join(project, ".nodulus", "runs", id);
+    const source = ["run.json", "pending/request.json", "events.jsonl"].map((file) => readFileSync(path.join(base, file), "utf8"));
+    calls.length = 0;
+    for (const [file, tamper, originalBytes] of [
+      ["pending/request.json", (bytes: string) => bytes.replace("Choose", "Injected question"), source[1]],
+      ["events.jsonl", (bytes: string) => bytes.split("\n").filter(line => !line.includes('"event":"provider.call.completed"') || !line.includes('"nodeId":"analyze"')).join("\n"), source[2]],
+    ] as const) {
+      const bytes = tamper(originalBytes);
+      expect(bytes).not.toBe(originalBytes);
+      writeFileSync(path.join(base, file), bytes);
+      const blocked = await run(["rerun", id, "--from", "build", "--confirm", "--json"], project, calls, []);
+      expect(blocked.envelope.result.code).toBe("RERUN_SOURCE_DAMAGED");
+      expect(readdirSync(path.dirname(base))).toEqual([id]);
+      expect(calls).toHaveLength(0);
+      writeFileSync(path.join(base, file), originalBytes);
+    }
+    const child = await run(["rerun", id, "--from", "build", "--model", "replacement", "--confirm", "--json"], project, calls, [
+      sequenceSuccess("new B", "implementation", "implementation.v1"), sequenceSuccess("new C", "review", "review.v1"),
+    ]);
+    expect(child.envelope).toMatchObject({ status: "success" });
+    expect(child.envelope.runId).not.toBe(id);
+    expect(calls.map((call) => call.nodeId)).toEqual(["build", "review"]);
+    expect(calls[0]?.providerProfile.model).toBe("replacement");
+    expect(calls[1]?.inputs).toEqual({ implementation: { text: "new B" } });
+    expect(["run.json", "pending/request.json", "events.jsonl"].map((file) => readFileSync(path.join(base, file), "utf8"))).toEqual(source);
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
+test("RERUN-002 can retry a failed retry using inherited artifacts, but rejects tampering", async () => {
+  const project = createInitializedProject("rerun-repeated"); const calls: ProviderInvocation[] = [];
+  const error = JSON.stringify({ status: "error", error: { code: "FIXTURE_MODEL_UNAVAILABLE", message: "model retired" } });
+  try {
+    configureSequenceProject(project);
+    const first = await run(["run", "--workflow", "example", "--request", "go", "--json"], project, calls, [sequenceSuccess("original A", "findings", "finding.v1"), error]);
+    expect(first.envelope.status).toBe("error");
+    const retry = (id: string, model: string, responses: string[]) => run(["rerun", id, "--from", "build", "--model", model, "--confirm", "--json"], project, calls, responses);
+    const second = await retry(first.envelope.runId, "missing-replacement", [error]);
+    expect(second.envelope.status).toBe("error");
+    const third = await retry(second.envelope.runId, "working-replacement", [sequenceSuccess("new B", "implementation", "implementation.v1"), sequenceSuccess("new C", "review", "review.v1")]);
+    expect(third.envelope.status).toBe("success");
+    expect(calls.map((call) => call.nodeId)).toEqual(["analyze", "build", "build", "build", "review"]);
+    expect(calls[3]?.providerProfile.model).toBe("working-replacement");
+    expect(calls[4]?.inputs).toEqual({ implementation: { text: "new B" } });
+    const runs = path.join(project, ".nodulus", "runs");
+    const secondDefinitions = path.join(runs, second.envelope.runId, "context", "definitions.json");
+    const drifted = JSON.parse(readFileSync(secondDefinitions, "utf8")); drifted.nodes[0].expectedOutputs[0].name = "renamed-findings"; writeFileSync(secondDefinitions, JSON.stringify(drifted));
+    const beforeDrift = readdirSync(runs);
+    const driftRejected = await retry(second.envelope.runId, "working-replacement", []);
+    expect(driftRejected.envelope.result.code).toBe("RERUN_SOURCE_DAMAGED");
+    expect(readdirSync(runs)).toEqual(beforeDrift);
+    const file = path.join(runs, second.envelope.runId, "nodes", "analyze", "artifacts", "findings.json");
+    const artifact = JSON.parse(readFileSync(file, "utf8")); artifact.data.text = "tampered"; writeFileSync(file, JSON.stringify(artifact));
+    const before = readdirSync(runs);
+    const rejected = await retry(second.envelope.runId, "working-replacement", []);
+    expect(rejected.envelope.result.code).toBe("RERUN_SOURCE_DAMAGED");
+    expect(readdirSync(runs)).toEqual(before);
+    expect(calls).toHaveLength(5);
+  } finally { rmSync(project, { recursive: true, force: true }); }
+});
+
 test("RERUN-002 rejects schema-valid tampered prefix output before creating a child or invoking a provider", async () => {
   const project = createInitializedProject("rerun-tampered"); const calls: ProviderInvocation[] = [];
   try {

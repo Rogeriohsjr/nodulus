@@ -6,15 +6,14 @@ import type { ProviderInvocation } from "../../src/application/run-workflow.js";
 import { createInitializedProject } from "../support/intake-project.js";
 import { configureSequenceProject, sequenceSuccess } from "../support/workflow-sequence.js";
 
-test("RERUN-001 forks a sequential run from B and uses B's new output in C", async () => {
+test("RERUN-001 recovers a settled failed B with a model override and uses its new output in C", async () => {
   const project = createInitializedProject("rerun-001");
   const providerCalls: ProviderInvocation[] = [];
   const outputs = [
     sequenceSuccess("original A data", "findings", "finding.v1"),
-    sequenceSuccess("original B data", "implementation", "implementation.v1"),
-    sequenceSuccess("original C data", "review", "review.v1"),
-    sequenceSuccess("rerun B data", "implementation", "implementation.v1"),
-    sequenceSuccess("rerun C data", "review", "review.v1"),
+    JSON.stringify({ status: "error", error: { code: "RETIRED_MODEL", message: "Model retired" } }),
+    sequenceSuccess("replacement B data", "implementation", "implementation.v1"),
+    sequenceSuccess("recovered C data", "review", "review.v1"),
   ];
   let originalRunId = "";
   const dependencies: CliDependencies = {
@@ -55,23 +54,31 @@ test("RERUN-001 forks a sequential run from B and uses B's new output in C", asy
   try {
     configureSequenceProject(project);
     const original = await invokeCli(["run", "--project", project, "--workflow", "example", "--request", "Run the sequence.", "--json"]);
-    expect(original.exitCode, original.stderr).toBe(0);
+    expect(original.exitCode).toBe(1);
     const originalEnvelope = JSON.parse(original.stdout);
-    expect(originalEnvelope.status).toBe("success");
+    expect(originalEnvelope.status).toBe("error");
     originalRunId = originalEnvelope.runId;
-    expect(providerCalls.map((call) => call.nodeId)).toEqual(["analyze", "build", "review"]);
+    expect(providerCalls.map((call) => call.nodeId)).toEqual(["analyze", "build"]);
     expect(providerCalls[1]?.inputs).toEqual({ findings: { text: "original A data" } });
 
     const originalFiles = snapshotRunFiles(originalRunId);
-    const rerun = await invokeCli(["rerun", originalRunId, "--from", "build", "--project", project, "--confirm", "--json"]);
-    expect(rerun.exitCode, rerun.stderr).toBe(0);
+    const callsBeforeRejectedTargets = providerCalls.length;
+    const skipped = await invokeCli(["rerun", originalRunId, "--from", "review", "--project", project, "--confirm", "--json"]);
+    expect(JSON.parse(skipped.stdout).result.code).toBe("RERUN_PREREQUISITE_UNACCEPTED");
+    const invalidModel = await invokeCli(["rerun", originalRunId, "--from", "build", "--model", "  ", "--project", project, "--confirm", "--json"]);
+    expect(JSON.parse(invalidModel.stdout).result.code).toBe("RERUN_MODEL_INVALID");
+    expect(providerCalls).toHaveLength(callsBeforeRejectedTargets);
+    const rerun = await invokeCli(["rerun", originalRunId, "--from", "build", "--model", "replacement-model", "--project", project, "--confirm", "--json"]);
+    expect(rerun.exitCode, `${rerun.stderr} ${rerun.stdout}`).toBe(0);
     const rerunEnvelope = JSON.parse(rerun.stdout);
     expect(rerunEnvelope.status).toBe("success");
     expect(rerunEnvelope.runId).not.toBe(originalRunId);
-    expect(providerCalls.map((call) => call.nodeId)).toEqual(["analyze", "build", "review", "build", "review"]);
-    expect(providerCalls[3]?.inputs).toEqual({ findings: { text: "original A data" } });
-    expect(providerCalls[4]?.inputs).toEqual({ implementation: { text: "rerun B data" } });
-    expect(rerunEnvelope.result).toMatchObject({ artifacts: [{ name: "review", contract: "review.v1", data: { text: "rerun C data" } }] });
+    expect(providerCalls.map((call) => call.nodeId)).toEqual(["analyze", "build", "build", "review"]);
+    expect(providerCalls[2]?.providerProfile.model).toBe("replacement-model");
+    expect(providerCalls[3]?.providerProfile.model).toBe("captured-model");
+    expect(providerCalls[2]?.inputs).toEqual({ findings: { text: "original A data" } });
+    expect(providerCalls[3]?.inputs).toEqual({ implementation: { text: "replacement B data" } });
+    expect(rerunEnvelope.result).toMatchObject({ artifacts: [{ name: "review", contract: "review.v1", data: { text: "recovered C data" } }] });
 
     const rerunRoot = path.join(project, ".nodulus", "runs", rerunEnvelope.runId);
     expect(JSON.parse(readFileSync(path.join(rerunRoot, "result.json"), "utf8")).status).toBe("success");
